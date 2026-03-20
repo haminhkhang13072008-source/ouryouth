@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Retro Memories Pro</title>
+    <link href="https://fonts.googleapis.com/css2?family=Courier+Prime&family=Special+Elite&display=swap" rel="stylesheet">
+    <!-- Load Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <style>
+        :root { --paper: #f4f1ea; --brown: #4a3f35; --accent: #e67e22; --green: #27ae60; --dark: #1e1e1e; }
+        body { font-family: 'Courier Prime', monospace; background: var(--paper); color: var(--brown); margin: 0; padding: 10px; display: flex; justify-content: center; min-height: 100vh; }
+        
+        .card { background: #fffdf5; padding: 15px; border-radius: 2px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); max-width: 500px; width: 100%; border: 1px solid #d9d4c5; position: relative; min-height: 400px; }
+        .film-strip { background: #111; padding: 40px 10px; display: flex; flex-direction: column; gap: 30px; margin: 20px 0; border-left: 8px dashed #333; border-right: 8px dashed #333; position: relative; min-height: 100px; }
+        .polaroid { background: white; padding: 10px 10px 30px 10px; box-shadow: 3px 3px 10px rgba(0,0,0,0.4); position: relative; }
+        .polaroid img { width: 100%; aspect-ratio: 1/1; object-fit: cover; display: block; }
+
+        /* Stickers */
+        .sticker-wrapper { position: absolute; z-index: 100; touch-action: none; display: inline-block; padding: 10px; cursor: move; }
+        .sticker-img { width: 100px; display: block; pointer-events: none; }
+        .sticker-controls { display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0; border: 2px dashed var(--accent); }
+        .edit-mode-on .sticker-wrapper.active .sticker-controls { display: block; }
+        
+        .s-btn { position: absolute; width: 30px; height: 30px; background: white; border: 2px solid var(--brown); border-radius: 50%; display: flex; justify-content: center; align-items: center; cursor: pointer; z-index: 110; font-weight: bold; }
+        .s-del { top: -15px; left: -15px; color: red; }
+        .s-size { bottom: -15px; right: -15px; color: var(--green); cursor: nwse-resize; }
+
+        .btn-edit-float { position: fixed; bottom: 25px; right: 25px; width: 60px; height: 60px; background: var(--dark); color: white; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: 24px; cursor: pointer; z-index: 2500; border: 2px solid white; }
+        .is-editing { background: var(--green) !important; }
+
+        /* Store */
+        #sticker-store { display: none; position: fixed; bottom: 0; left: 0; width: 100%; height: 80vh; background: white; z-index: 2000; border-radius: 20px 20px 0 0; padding: 20px; box-sizing: border-box; flex-direction: column; box-shadow: 0 -5px 20px rgba(0,0,0,0.2); }
+        .store-header { display: flex; gap: 10px; margin-bottom: 15px; }
+        #searchStk { flex: 1; padding: 12px; border: 1px solid #ddd; border-radius: 8px; }
+        .stk-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; overflow-y: auto; }
+        .stk-item { width: 100%; aspect-ratio: 1/1; object-fit: contain; cursor: pointer; background: #f9f9f9; border-radius: 5px; }
+
+        .btn-retro { background: var(--brown); color: var(--paper); border: none; padding: 15px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 10px; font-family: inherit; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h2 style="font-family: 'Special Elite'; text-align: center;">VINTAGE ROLL</h2>
+    
+    <!-- Màn hình khóa -->
+    <div id="lock-screen">
+        <center><input type="password" id="passInput" placeholder="Nhập mật mã..." style="width:80%; padding:15px; margin:20px 0; border:1px solid #ddd; text-align:center;"></center>
+        <button class="btn-retro" onclick="unlock()">MỞ KHÓA FILM</button>
+        <p id="status-msg" style="text-align:center; font-size:12px; color: #999;"></p>
+    </div>
+
+    <!-- Màn hình chính -->
+    <div id="main-screen" style="display:none;">
+        <div id="gallery-container" style="position: relative; min-height: 200px;">
+            <div id="gallery" class="film-strip"></div>
+        </div>
+        <button class="btn-retro" onclick="document.getElementById('fileInp').click()">+ CHỤP ẢNH MỚI</button>
+        <button class="btn-retro" style="background: var(--accent)" onclick="openStickerStore()">🎨 KHO ELEMENTS</button>
+        <input type="file" id="fileInp" accept="image/*" style="display:none" onchange="uploadToCloudinary()">
+    </div>
+</div>
+
+<div id="editBtn" class="btn-edit-float" onclick="toggleEditMode()" style="display:none;">✎</div>
+
+<div id="sticker-store">
+    <div class="store-header">
+        <input type="text" id="searchStk" placeholder="Tìm elements (English)...">
+        <button onclick="searchGiphy()" style="padding:10px; background:var(--dark); color:white; border-radius:8px; border:none;">TÌM</button>
+        <button onclick="closeStickerStore()" style="background:none; border:none; font-size:20px;">×</button>
+    </div>
+    <div class="stk-grid" id="stkResult"></div>
+</div>
+
+<script>
+    // --- CONFIG ---
+    const firebaseConfig = {
+        apiKey: "AIzaSyA8-ctuFLh3DuB68g180CEux7iZ2ZKqYMU",
+        authDomain: "lovetouching-a8981.firebaseapp.com",
+        projectId: "lovetouching-a8981",
+        appId: "1:325823794583:web:6b190f660d75b7e547c8d2"
+    };
+    const CLOUD_NAME = "dvvso2wpc";
+    const UPLOAD_PRESET = "stodjvzb";
+    const GIPHY_API_KEY = "dc6zaTOxFJmzC";
+
+    // Khởi tạo Firebase an toàn
+    let db;
+    try {
+        firebase.initializeApp(firebaseConfig);
+        db = firebase.firestore();
+    } catch (e) {
+        console.error("Firebase Init Error:", e);
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const chipId = urlParams.get('id') || 'demo_vintage';
+
+    let currentImages = [];
+    let currentStickers = [];
+    let isEditMode = false;
+
+    // --- FUNCTIONS ---
+    async function unlock() {
+        const passVal = document.getElementById('passInput').value;
+        const msg = document.getElementById('status-msg');
+        msg.innerText = "Đang kiểm tra kết nối...";
+
+        try {
+            const doc = await db.collection('toys').doc(chipId).get();
+            if (doc.exists) {
+                if (passVal === doc.data().
